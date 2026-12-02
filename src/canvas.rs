@@ -18,29 +18,73 @@ const DOTS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x8
 /// two across and four down each cell, the cursor's framed in white.
 /// See-through between the squares.
 pub fn picture(cur_z: u32, cur_n: u32, mode: usize, cw: usize, ch: usize, cell: Option<(u16, u16)>) -> glow::Canvas {
-    let t = table();
     let mut c = glow::Canvas::sized(cw as u16, ch as u16, cell);
     c.see_through();
     let (ux, uy) = (c.cell_w() / 2.0, c.cell_h() / 4.0);
+    paint(&mut c, (0.0, 0.0), (ux, uy), cur_z, cur_n, mode);
+    c
+}
+
+/// The same chart filling `cols` × `rows` cells of 10 × 20 pixels, on
+/// black, for `--png`: the squares as big as fits, the chart centred.
+/// A picture this size is shown small, so a ring marks the nuclide and
+/// a line follows its decay chain.
+pub fn poster(cur_z: u32, cur_n: u32, mode: usize, cols: u16, rows: u16) -> glow::Canvas {
+    let t = table();
+    let mut c = glow::Canvas::with_cell(cols, rows, (10, 20));
+    let (nw, nh) = (t.n_max as f64 + 1.0, t.z_max as f64 + 1.0);
+    let u = (c.w as f64 / nw).min(c.h as f64 / nh) * 0.94;
+    let at = ((c.w as f64 - nw * u) / 2.0, (c.h as f64 - nh * u) / 2.0);
+    paint(&mut c, at, (u, u), cur_z, cur_n, mode);
+    let centre = |z: u32, n: u32| (at.0 + (n as f64 + 0.5) * u, at.1 + ((t.z_max - z) as f64 + 0.5) * u);
+    let white = (255, 255, 255);
+    if let Some(start) = t.index(cur_z, cur_n) {
+        let chain = t.chain(start);
+        for pair in chain.windows(2) {
+            let (a, b) = (&t.all[pair[0].0], &t.all[pair[1].0]);
+            c.line(centre(a.z, a.n), centre(b.z, b.n), u * 0.35, white, 1.0);
+        }
+    }
+    let (x, y) = centre(cur_z, cur_n);
+    let (r, w) = (u * 4.0, u * 0.6);
+    for py in (y - r - w).floor() as i64..=(y + r + w).ceil() as i64 {
+        for px in (x - r - w).floor() as i64..=(x + r + w).ceil() as i64 {
+            let d = ((px as f64 + 0.5 - x).powi(2) + (py as f64 + 0.5 - y).powi(2)).sqrt();
+            let a = (w / 2.0 + 0.5 - (d - r).abs()).clamp(0.0, 1.0);
+            if a > 0.0 {
+                c.blend(px, py, white, a);
+            }
+        }
+    }
+    c
+}
+
+/// Every nuclide as a square `u` big, the chart's top-left corner at
+/// `at`, and the cursor's square framed in white.
+fn paint(c: &mut glow::Canvas, at: (f64, f64), u: (f64, f64), cur_z: u32, cur_n: u32, mode: usize) {
+    let t = table();
+    let (ux, uy) = u;
     let gap = (ux.min(uy) * 0.2).clamp(0.5, 2.0);
     for nuc in &t.all {
-        let row = (t.z_max - nuc.z) as usize;
-        let col = nuc.n as usize;
-        if col / 2 >= cw || row / 4 >= ch {
+        let row = (t.z_max - nuc.z) as f64;
+        let col = nuc.n as f64;
+        let (x0, y0) = (at.0 + col * ux + gap / 2.0, at.1 + row * uy + gap / 2.0);
+        if x0 >= c.w as f64 || y0 >= c.h as f64 {
             continue;
         }
-        let (x0, y0) = (col as f64 * ux + gap / 2.0, row as f64 * uy + gap / 2.0);
-        square(&mut c, x0, y0, x0 + ux - gap, y0 + uy - gap, rgb_for(nuc, mode), 1.0);
+        square(c, x0, y0, x0 + ux - gap, y0 + uy - gap, rgb_for(nuc, mode), 1.0);
     }
-    // The cursor: a white frame round its square.
+    // The cursor: a white frame round its square, as thick as the
+    // squares are big, so a large picture keeps it visible.
+    let k = (ux.min(uy) * 0.3).max(1.5);
     let (row, col) = ((t.z_max - cur_z) as f64, cur_n as f64);
-    let (x0, y0, x1, y1) = (col * ux - 1.5, row * uy - 1.5, (col + 1.0) * ux + 1.5, (row + 1.0) * uy + 1.5);
+    let (x0, y0) = (at.0 + col * ux - k, at.1 + row * uy - k);
+    let (x1, y1) = (at.0 + (col + 1.0) * ux + k, at.1 + (row + 1.0) * uy + k);
     let white = (255, 255, 255);
-    square(&mut c, x0, y0, x1, y0 + 1.5, white, 1.0);
-    square(&mut c, x0, y1 - 1.5, x1, y1, white, 1.0);
-    square(&mut c, x0, y0, x0 + 1.5, y1, white, 1.0);
-    square(&mut c, x1 - 1.5, y0, x1, y1, white, 1.0);
-    c
+    square(c, x0, y0, x1, y0 + k, white, 1.0);
+    square(c, x0, y1 - k, x1, y1, white, 1.0);
+    square(c, x0, y0, x0 + k, y1, white, 1.0);
+    square(c, x1 - k, y0, x1, y1, white, 1.0);
 }
 
 /// A rectangle with soft edges: each pixel gets the share of it the
@@ -191,5 +235,20 @@ mod tests {
         let (x, y) = ((30.0 * 5.0 - 1.0) as usize, (((t.z_max - 26) as f64) * 5.0 - 1.0) as usize);
         let o = (y * c.w + x) * 4;
         assert!(c.rgba[o] > 200 && c.rgba[o + 1] > 200 && c.rgba[o + 2] > 200, "frame pixel {:?}", &c.rgba[o..o + 4]);
+    }
+
+    #[test]
+    fn the_poster_fills_its_size_and_rings_the_nuclide() {
+        let c = poster(92, 146, 0, 160, 45);
+        assert_eq!((c.w, c.h), (1600, 900));
+        assert_eq!(&c.rgba[0..4], &[0, 0, 0, 255], "the corner is black");
+        // The top of the ring round U-238 is white.
+        let t = table();
+        let (nw, nh) = (t.n_max as f64 + 1.0, t.z_max as f64 + 1.0);
+        let u = (1600.0 / nw).min(900.0 / nh) * 0.94;
+        let x = (1600.0 - nw * u) / 2.0 + 146.5 * u;
+        let y = (900.0 - nh * u) / 2.0 + ((t.z_max - 92) as f64 + 0.5) * u - 4.0 * u;
+        let o = (y as usize * c.w + x as usize) * 4;
+        assert!(c.rgba[o..o + 3].iter().all(|&v| v > 200), "ring pixel {:?}", &c.rgba[o..o + 4]);
     }
 }

@@ -77,10 +77,17 @@ Or build it: `cargo build --release`. It needs
 ## CLI
 
 ```bash
-isotopes            # opens on U-238
-isotopes C-14       # or fe56, 14C, "U 235"
+isotopes                    # opens on U-238
+isotopes C-14               # or fe56, 14C, "U 235"
+isotopes --find C-14        # the same, as / finds it
+isotopes --png chart.png --find U-238 --size 160x45
 isotopes --help
 ```
+
+`--png FILE` writes the whole chart, as `z` shows it, to a PNG and exits,
+with no terminal. A white ring marks the nuclide and a white line follows
+its decay chain. `--size` is in character cells of 10 × 20 pixels, 120x50
+unless told; 160x45 gives 1600 × 900.
 
 ## Where the numbers come from
 

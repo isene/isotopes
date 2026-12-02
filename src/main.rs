@@ -49,28 +49,34 @@ struct App {
 }
 
 fn main() {
-    if std::env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("isotopes — the chart of the nuclides (Fe2O3 suite)");
         println!();
         println!("Usage: isotopes [NUCLIDE]");
+        println!("       isotopes --find NUCLIDE   (the same: open on it, as / does)");
+        println!("       isotopes --png FILE [--find NUCLIDE] [--size 120x50]");
         println!();
         println!("  NUCLIDE   start on this one, e.g. U-238, fe56, 14C");
+        println!("  --png     write the whole chart, the nuclide framed, to a PNG and exit");
         println!();
         println!("3,386 nuclides: half-lives, decay modes and branchings, spin and");
         println!("parity, binding energy, mass excess, natural abundance. Enter walks");
         println!("a decay chain to the stable end. Data from the IAEA, offline.");
         return;
     }
-    if std::env::args().skip(1).any(|a| a == "-v" || a == "--version") {
+    if args.iter().any(|a| a == "-v" || a == "--version") {
         println!("isotopes {VERSION}");
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--png") {
+        std::process::exit(png(&args, args.get(i + 1)));
+    }
 
     let t = table();
-    let start = std::env::args()
-        .nth(1)
-        .and_then(|q| t.find(&q))
-        .unwrap_or_else(|| t.index(92, 146).unwrap_or(0));
+    let query = flag(&args, "--find").or_else(|| args.first().filter(|a| !a.starts_with('-')));
+    let found = query.and_then(|q| t.find(q));
+    let start = found.unwrap_or_else(|| t.index(92, 146).unwrap_or(0));
     let mut app = App {
         z: t.all[start].z,
         n: t.all[start].n,
@@ -83,6 +89,9 @@ fn main() {
         status: None,
         pixels: None,
     };
+    if let (Some(q), None) = (query, found) {
+        app.say(&format!("no nuclide called {}", q.trim()), ERR_RGB);
+    }
 
     Crust::init();
     Crust::set_app_identity("Isotopes");
@@ -797,6 +806,48 @@ fn show_help(cols: u16, rows: u16) {
 }
 
 // ─────────────────────────── the rest ────────────────────────────────
+
+/// The word after `name` on the command line.
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1))
+}
+
+/// `--png FILE`: the whole chart as `z` draws it, the nuclide framed,
+/// written to a file with no terminal. Exits 2 when `--find` finds
+/// nothing, rather than writing a picture of the wrong one.
+fn png(args: &[String], out: Option<&String>) -> i32 {
+    let Some(out) = out else {
+        eprintln!("--png needs a file name");
+        return 2;
+    };
+    let t = table();
+    let mut i = t.index(92, 146).unwrap_or(0);
+    if let Some(q) = flag(args, "--find") {
+        match t.find(q) {
+            Some(f) => i = f,
+            None => {
+                eprintln!("no nuclide called {}", q.trim());
+                return 2;
+            }
+        }
+    }
+    let (cols, rows) = flag(args, "--size")
+        .and_then(|s| {
+            let (a, b) = s.split_once('x')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((120u16, 50u16));
+    let nuc = &t.all[i];
+    let c = canvas::poster(nuc.z, nuc.n, 0, cols, rows);
+    eprintln!("{} ({}x{} px)", nuc.name(), c.w, c.h);
+    match std::fs::write(out, c.png()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{out}: {e}");
+            1
+        }
+    }
+}
 
 fn export(app: &App) -> Result<String, String> {
     let t = table();
